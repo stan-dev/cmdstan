@@ -1,17 +1,45 @@
 #include <test/utility.hpp>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <rapidjson/document.h>
 
 using cmdstan::test::convert_model_path;
 using cmdstan::test::count_matches;
 using cmdstan::test::file_exists;
-using cmdstan::test::is_valid_JSON;
 using cmdstan::test::parse_sample;
 using cmdstan::test::run_command;
 using cmdstan::test::run_command_output;
 
 class CmdStan : public testing::Test {
  public:
+  static constexpr unsigned int num_params = 6;
+
+  void check_metric_json(const std::string& metric, bool dense) {
+    rapidjson::Document doc;
+    doc.Parse(metric.c_str());
+    ASSERT_FALSE(doc.HasParseError());
+    ASSERT_TRUE(doc.IsObject());
+
+    EXPECT_EQ(count_matches("stepsize", metric), 1);
+    EXPECT_EQ(count_matches("inv_metric", metric), 1);
+
+    ASSERT_TRUE(doc.HasMember("inv_metric"));
+    const auto& inv_metric = doc["inv_metric"];
+    ASSERT_TRUE(inv_metric.IsArray());
+    ASSERT_EQ(inv_metric.Size(), num_params);
+    for (const auto& entry : inv_metric.GetArray()) {
+      if (dense) {
+        ASSERT_TRUE(entry.IsArray());
+        ASSERT_EQ(entry.Size(), num_params);
+        for (const auto& value : entry.GetArray()) {
+          EXPECT_TRUE(value.IsNumber());
+        }
+      } else {
+        EXPECT_TRUE(entry.IsNumber());
+      }
+    }
+  }
+
   void SetUp() {
     multi_normal_model = {"src", "test", "test-models", "multi_normal_model"};
     simplex_model = {"src", "test", "test-models", "simplex_model"};
@@ -47,11 +75,7 @@ TEST_F(CmdStan, save_diag_metric) {
   std::stringstream result_sstream;
   result_sstream << result_stream.rdbuf();
   result_stream.close();
-  std::string metric = result_sstream.str();
-  ASSERT_TRUE(is_valid_JSON(metric));
-  EXPECT_EQ(count_matches("stepsize", metric), 1);
-  EXPECT_EQ(count_matches("inv_metric", metric), 1);
-  EXPECT_EQ(count_matches("[", metric), 1);  // diagonal metric
+  check_metric_json(result_sstream.str(), false);
 }
 
 TEST_F(CmdStan, save_dense_metric) {
@@ -68,11 +92,7 @@ TEST_F(CmdStan, save_dense_metric) {
   std::stringstream result_sstream;
   result_sstream << result_stream.rdbuf();
   result_stream.close();
-  std::string metric = result_sstream.str();
-  ASSERT_TRUE(is_valid_JSON(metric));
-  EXPECT_EQ(count_matches("stepsize", metric), 1);
-  EXPECT_EQ(count_matches("inv_metric", metric), 1);
-  EXPECT_EQ(count_matches("[", metric), 7);  // dense metric
+  check_metric_json(result_sstream.str(), true);
 }
 
 TEST_F(CmdStan, save_unit_metric) {
@@ -89,11 +109,7 @@ TEST_F(CmdStan, save_unit_metric) {
   std::stringstream result_sstream;
   result_sstream << result_stream.rdbuf();
   result_stream.close();
-  std::string metric = result_sstream.str();
-  ASSERT_TRUE(is_valid_JSON(metric));
-  EXPECT_EQ(count_matches("stepsize", metric), 1);
-  EXPECT_EQ(count_matches("inv_metric", metric), 1);
-  EXPECT_EQ(count_matches("[", metric), 1);  // unit metric is diagonal
+  check_metric_json(result_sstream.str(), false);
 }
 
 TEST_F(CmdStan, save_metric_no_adapt) {
